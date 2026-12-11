@@ -1,0 +1,53 @@
+# ESPHome build & cache artifacts (handles root and per-device subfolders)
+**/.esphome/
+.esphome/
+**/.pioenvs/
+.pioenvs/
+**/.piolibdeps/
+.piolibdeps/
+**/.pio/
+.pio/
+**/build/
+build/
+**/src/esphome/
+**/platformio.ini
+
+# Compiled firmware binaries & partition tables
+**/*.bin
+**/*.elf
+**/*.map
+**/*.uf2
+
+# Secrets & local overrides
+secrets.yaml
+**/secrets.yaml
+*.local.yaml
+**/*.local.yaml
+*.secret.yaml
+**/*.secret.yaml
+
+# Home Assistant / ESPHome Dashboard internal folders (if repo is mounted directly in /config/esphome)
+trash/
+.storage/
+.ha_run.lock
+
+# Python (if running ESPHome CLI locally via venv)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# IDEs & Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db

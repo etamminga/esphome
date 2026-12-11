@@ -1,0 +1,176 @@
+# SolaX X1-Mini G2  ->  ESP32-C3 Super Mini  ->  Victron GX (SunSpec Modbus TCP)
+#
+# The X1-Mini G2 talks SolaX's own "AA 55" protocol on RS485, not Modbus RTU.
+# This device reads it with syssi/esphome-solax-x1-mini and serves the values as
+# a SunSpec PV inverter on Modbus TCP port 502, unit ID 126. The Victron GX
+# detects SunSpec inverters on its own. See README.md for wiring and GX setup.
+
+substitutions:
+  name: solax-modbus-bridge
+  friendly_name: Solax Modbus Bridge
+  # MAX485 module wiring (ESP32-C3 Super Mini pins labelled TX/RX)
+  rs485_tx_pin: GPIO21    # -> MAX485 DI
+  rs485_rx_pin: GPIO20    # <- MAX485 RO, through a 1k/2k voltage divider (RO is 5 V!)
+  rs485_de_re_pin: GPIO3  # -> MAX485 DE + RE, bridged together
+  # Nameplate AC rating of your inverter in watts (X1-1.5 -> 1500, X1-2.0 -> 2000, ...)
+  inverter_rated_power: "2000"
+  inverter_model: "X1-Mini G2"
+  # Shows up as the serial number on the GX. Put your inverter's serial here.
+  inverter_serial: "X1MINIG2"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.1.0
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://syssi/esphome-solax-x1-mini@main
+    refresh: 1d
+  - source:
+      type: local
+      path: components
+    components: [sunspec_server]
+
+logger:
+  level: INFO
+  # Log over the native USB-C port. UART pins stay free for RS485.
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Many C3 Super Mini boards have a weak/badly tuned antenna. Lower TX power
+  # often makes Wi-Fi *more* stable on them.
+  output_power: 8.5dB
+  # The GX needs a stable IP: use a DHCP reservation, or uncomment this.
+  # manual_ip:
+  #   static_ip: 192.168.1.50
+  #   gateway: 192.168.1.1
+  #   subnet: 255.255.255.0
+  ap:
+    ssid: "${name} fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+
+# Blue on-board LED of the C3 Super Mini (active low)
+status_led:
+  pin:
+    number: GPIO8
+    inverted: true
+
+# --------------------------------------------------------------------------
+# RS485 to the inverter
+# --------------------------------------------------------------------------
+uart:
+  id: uart_rs485
+  baud_rate: 9600
+  tx_pin: ${rs485_tx_pin}
+  rx_pin: ${rs485_rx_pin}
+
+solax_modbus:
+  - id: solax_bus
+    uart_id: uart_rs485
+    # MAX485 direction: DE+RE high = transmit, low = receive
+    flow_control_pin: ${rs485_de_re_pin}
+
+solax_x1_mini:
+  solax_modbus_id: solax_bus
+  update_interval: 5s
+
+sensor:
+  - platform: solax_x1_mini
+    ac_power:
+      id: solax_ac_power
+      name: "AC power"
+    energy_today:
+      name: "Energy today"
+    energy_total:
+      id: solax_energy_total
+      name: "Energy total"
+    dc1_voltage:
+      id: solax_dc1_voltage
+      name: "DC1 voltage"
+    dc2_voltage:
+      id: solax_dc2_voltage
+      name: "DC2 voltage"
+    dc1_current:
+      id: solax_dc1_current
+      name: "DC1 current"
+    dc2_current:
+      id: solax_dc2_current
+      name: "DC2 current"
+    ac_current:
+      id: solax_ac_current
+      name: "AC current"
+    ac_voltage:
+      id: solax_ac_voltage
+      name: "AC voltage"
+    ac_frequency:
+      id: solax_ac_frequency
+      name: "AC frequency"
+    temperature:
+      id: solax_temperature
+      name: "Temperature"
+    runtime_total:
+      name: "Runtime total"
+    mode:
+      id: solax_mode
+      name: "Mode"
+    error_bits:
+      name: "Error bits"
+
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 60s
+
+  - platform: uptime
+    name: "Uptime"
+
+text_sensor:
+  - platform: solax_x1_mini
+    mode_name:
+      name: "Mode name"
+    errors:
+      name: "Errors"
+
+# --------------------------------------------------------------------------
+# SunSpec Modbus TCP server for the Victron GX
+# --------------------------------------------------------------------------
+sunspec_server:
+  port: 502
+  unit_id: 126
+  manufacturer: "SolaX"
+  model: ${inverter_model}
+  serial_number: ${inverter_serial}
+  rated_power: ${inverter_rated_power}
+  # With no inverter data for this long (the X1-Mini goes dark at night),
+  # report 0 W and state "sleeping" but keep the energy counter.
+  stale_timeout: 60s
+  ac_power: solax_ac_power
+  ac_voltage: solax_ac_voltage
+  ac_current: solax_ac_current
+  ac_frequency: solax_ac_frequency
+  energy_total: solax_energy_total
+  dc1_voltage: solax_dc1_voltage
+  dc1_current: solax_dc1_current
+  dc2_voltage: solax_dc2_voltage
+  dc2_current: solax_dc2_current
+  temperature: solax_temperature
+  mode: solax_mode

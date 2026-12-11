@@ -1,0 +1,108 @@
+# Modbus TCP  ->  Modbus RTU gateway on an ESP32-C3 Super Mini
+#
+# Every Modbus TCP request on port 502 is forwarded 1:1 to the RS485 bus. The ESP
+# is the only RTU master. Responses and Modbus exceptions are passed back
+# unchanged. If the inverter doesn't answer, the TCP client gets exception
+# 0x0B (gateway target device failed to respond).
+#
+# See README.md for wiring, the caveats about the SolaX X1-Mini G2 protocol,
+# and the Victron GX side.
+
+substitutions:
+  name: solax-modbus-bridge
+  friendly_name: Solax Modbus Bridge
+  # MAX485 module wiring (ESP32-C3 Super Mini pins labelled TX/RX)
+  rs485_tx_pin: GPIO21    # -> MAX485 DI
+  rs485_rx_pin: GPIO20    # <- MAX485 RO, through a 1k/2k voltage divider (RO is 5 V!)
+  rs485_de_re_pin: GPIO3  # -> MAX485 DE + RE, bridged together
+  # Serial settings of the inverter's RS485 port
+  rs485_baud_rate: "9600"
+  rs485_parity: NONE
+  rs485_stop_bits: "1"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.1.0
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [modbus_tcp_gateway]
+
+logger:
+  level: INFO
+  # Log over the native USB-C port. UART pins stay free for RS485.
+  hardware_uart: USB_SERIAL_JTAG
+  # Set level to VERBOSE and uncomment to see every RTU frame in hex:
+  # logs:
+  #   modbus_tcp_gateway: VERBOSE
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Many C3 Super Mini boards have a weak/badly tuned antenna. Lower TX power
+  # often makes Wi-Fi *more* stable on them.
+  output_power: 8.5dB
+  # Modbus TCP clients need a stable IP: use a DHCP reservation, or uncomment this.
+  # manual_ip:
+  #   static_ip: 192.168.1.50
+  #   gateway: 192.168.1.1
+  #   subnet: 255.255.255.0
+  ap:
+    ssid: "${name} fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+
+# Blue on-board LED of the C3 Super Mini (active low)
+status_led:
+  pin:
+    number: GPIO8
+    inverted: true
+
+uart:
+  id: uart_rs485
+  baud_rate: ${rs485_baud_rate}
+  parity: ${rs485_parity}
+  stop_bits: ${rs485_stop_bits}
+  data_bits: 8
+  tx_pin: ${rs485_tx_pin}
+  rx_pin: ${rs485_rx_pin}
+
+modbus_tcp_gateway:
+  uart_id: uart_rs485
+  port: 502
+  # Time to wait for the inverter's answer before replying 0x0B to the client
+  response_timeout: 1000ms
+  # Quiet time on the bus between two RTU transactions
+  turnaround_time: 50ms
+  # Uncomment to send every request to this RTU address, whatever unit ID the
+  # TCP client uses (handy for clients that insist on unit ID 1, 126 or 255).
+  # rtu_address: 1
+  # MAX485 direction: DE+RE high = transmit, low = receive
+  flow_control_pin: ${rs485_de_re_pin}
+
+sensor:
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 60s
+  - platform: uptime
+    name: "Uptime"
