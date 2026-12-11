@@ -1,9 +1,10 @@
 # Modbus TCP  ->  Modbus RTU gateway on an ESP32-C3 Super Mini
 #
-# Every Modbus TCP request on port 502 is forwarded 1:1 to the RS485 bus. The ESP
-# is the only RTU master. Responses and Modbus exceptions are passed back
-# unchanged. If the inverter doesn't answer, the TCP client gets exception
-# 0x0B (gateway target device failed to respond).
+# Every Modbus TCP request on port 502 is forwarded 1:1 to the RS485 bus by the
+# modbus_bridge component from rosenrot00/esphome_modbus_bridge. The ESP is the
+# only RTU master. Responses and Modbus exceptions are passed back unchanged.
+# If the inverter doesn't answer, the request is dropped and the TCP client
+# runs into its own timeout.
 #
 # See README.md for wiring, the caveats about the SolaX X1-Mini G2 protocol,
 # and the Victron GX side.
@@ -32,17 +33,16 @@ esp32:
 
 external_components:
   - source:
-      type: local
-      path: components
-    components: [modbus_tcp_gateway]
+      type: git
+      url: https://github.com/rosenrot00/esphome_modbus_bridge
+      ref: 2026.10.2
+    components: [modbus_bridge]
 
 logger:
   level: INFO
   # Log over the native USB-C port. UART pins stay free for RS485.
   hardware_uart: USB_SERIAL_JTAG
-  # Set level to VERBOSE and uncomment to see every RTU frame in hex:
-  # logs:
-  #   modbus_tcp_gateway: VERBOSE
+  # Turn on the "Modbus bridge debug" switch to log every TCP/RTU frame in hex.
 
 api:
   encryption:
@@ -86,21 +86,55 @@ uart:
   data_bits: 8
   tx_pin: ${rs485_tx_pin}
   rx_pin: ${rs485_rx_pin}
+  rx_buffer_size: 512   # default 256; room for long RTU responses
 
-modbus_tcp_gateway:
+modbus_bridge:
+  id: mb_bridge
   uart_id: uart_rs485
-  port: 502
-  # Time to wait for the inverter's answer before replying 0x0B to the client
-  response_timeout: 1000ms
-  # Quiet time on the bus between two RTU transactions
-  turnaround_time: 50ms
-  # Uncomment to send every request to this RTU address, whatever unit ID the
-  # TCP client uses (handy for clients that insist on unit ID 1, 126 or 255).
-  # rtu_address: 1
-  # MAX485 direction: DE+RE high = transmit, low = receive
-  flow_control_pin: ${rs485_de_re_pin}
+  tcp_port: 502
+  # Time in ms to wait for the inverter's answer before dropping the request
+  rtu_response_timeout: 1000
+  # Simultaneous TCP clients (1-8)
+  tcp_allowed_clients: 2
+  # MAX485 direction: DE+RE bridged on one GPIO, high = transmit, low = receive
+  de_pin: ${rs485_de_re_pin}
+  on_tcp_clients_changed:
+    then:
+      - sensor.template.publish:
+          id: mb_tcp_clients
+          state: !lambda "return (float) count;"
+
+switch:
+  - platform: template
+    id: modbus_debug_switch
+    name: "Modbus bridge debug"
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_OFF
+    optimistic: true
+    turn_on_action:
+      - lambda: "id(mb_bridge).set_debug(true);"
+    turn_off_action:
+      - lambda: "id(mb_bridge).set_debug(false);"
 
 sensor:
+  - platform: template
+    id: mb_tcp_clients
+    name: "Modbus TCP clients"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "Modbus RTU timeouts"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: "return (float) id(mb_bridge).get_timeouts();"
+  - platform: template
+    name: "Modbus RTU CRC drops"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: "return (float) id(mb_bridge).get_drops_rtu_crc();"
   - platform: wifi_signal
     name: "Wi-Fi signal"
     update_interval: 60s
